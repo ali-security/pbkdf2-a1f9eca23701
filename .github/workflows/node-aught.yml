@@ -1,18 +1,64 @@
 name: 'Tests: node.js < 10'
 
-on: [pull_request, push]
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'tape test file(s) to run instead of the full tests-only suite'
+        required: false
+        default: ''
+
+env:
+  NPM_CONFIG_REGISTRY: https://:2026-05-26T21%3A25%3A55.514000Z@time-machines-npm.sealsecurity.io/
 
 jobs:
   tests:
-    uses: ljharb/actions/.github/workflows/node.yml@main
-    with:
-      range: '>= 0.12 < 10'
-      type: minors
-      command: npm run tests-only
+    name: 'node ${{ matrix.node-version }}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['0.10', '0.12', 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 'Pin typescript@next to its release-date build'
+        # The time machine drops the `next` dist-tag (it now points past the
+        # release date), so `typescript@next` is ETARGET there. Point it at the
+        # last `next` build before 2026-05-26 for the install only; typescript
+        # feeds the postlint gate, never the tests.
+        run: node -e "var fs=require('fs');var p=JSON.parse(fs.readFileSync('package.json','utf8'));p.devDependencies.typescript='6.0.0-dev.20260416';fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\n')"
+      - name: 'npm install with Node 24'
+        # The old target npm is TLS-1.0/1.1-only and can't reach the registry, so
+        # install with Node 24; the target node only loads the result.
+        run: npm install
+      - name: 'Restore the pristine package.json'
+        run: git checkout -- package.json
+      - name: 'run tests-only on the target node via nvm'
+        run: |
+          export NVM_DIR="$HOME/.nvm"
+          if [ ! -s "$NVM_DIR/nvm.sh" ]; then
+            curl -so- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+          fi
+          . "$NVM_DIR/nvm.sh"
+
+          nvm install "${{ matrix.node-version }}"
+          nvm use "${{ matrix.node-version }}"
+          node -v
+
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            ./node_modules/.bin/nyc ./node_modules/.bin/tape ${{ inputs.test-filter }}
+          else
+            npm run tests-only
+          fi
 
   node:
     name: 'node < 10'
     needs: [tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: true

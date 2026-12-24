@@ -1,21 +1,81 @@
 name: 'Tests: node.js >= 20'
 
-on: [pull_request, push]
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'tape test file(s) to run instead of the full tests-only suite'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
+env:
+  NPM_CONFIG_REGISTRY: https://:2026-05-26T21%3A25%3A55.514000Z@time-machines-npm.sealsecurity.io/
+
 jobs:
   tests:
-    uses: ljharb/actions/.github/workflows/node.yml@main
-    with:
-      range: '>= 20'
-      type: minors
-      command: npm run tests-only
+    name: 'node ${{ matrix.node-version }}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [26, 24, 22, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: 'Pin typescript@next to its release-date build'
+        # The time machine drops the `next` dist-tag (it now points past the
+        # release date), so `typescript@next` is ETARGET there. Point it at the
+        # last `next` build before 2026-05-26 for the install only; typescript
+        # feeds the postlint gate, never the tests.
+        run: node -e "var fs=require('fs');var p=JSON.parse(fs.readFileSync('package.json','utf8'));p.devDependencies.typescript='6.0.0-dev.20260416';fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\n')"
+      - run: npm install
+      - name: 'Restore the pristine package.json'
+        run: git checkout -- package.json
+      - run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            ./node_modules/.bin/nyc ./node_modules/.bin/tape ${{ inputs.test-filter }}
+          else
+            npm run tests-only
+          fi
+
+  pack:
+    name: 'pack pbkdf2-3.1.6.tgz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # the published tarball was packed with node 26.2.0 / npm 11.15.0; pinning
+      # the node patch pins that toolchain, and with it npm pack's member set.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.2.0
+      - name: 'Pin typescript@next to its release-date build'
+        # The time machine drops the `next` dist-tag (it now points past the
+        # release date), so `typescript@next` is ETARGET there. Point it at the
+        # last `next` build before 2026-05-26 for the install only; typescript
+        # feeds the postlint gate, never the tests.
+        run: node -e "var fs=require('fs');var p=JSON.parse(fs.readFileSync('package.json','utf8'));p.devDependencies.typescript='6.0.0-dev.20260416';fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\n')"
+      - run: npm install
+      - name: 'Restore the pristine package.json'
+        run: git checkout -- package.json
+      # `prepack` runs `npmignore --auto`, which writes .npmignore from .gitignore + publishConfig.ignore.
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pbkdf2-3.1.6-tgz
+          path: pbkdf2-3.1.6.tgz
+          if-no-files-found: error
 
   node:
     name: 'node >= 20'
     needs: [tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: true
